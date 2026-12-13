@@ -4,6 +4,7 @@
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6)
 ![NestJS](https://img.shields.io/badge/NestJS-11-e0234e)
 ![Next.js](https://img.shields.io/badge/Next.js-15-black)
+![Expo](https://img.shields.io/badge/Expo-SDK%2058-000020)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791)
 ![AWS](https://img.shields.io/badge/AWS-ECS%20Fargate%20%7C%20RDS-ff9900)
 
@@ -20,6 +21,7 @@ balance, a rounding error on every refund. The interesting part of this repo is 
 - **Card payments through a gateway adapter:** hosted payment page, signed webhooks, test cards for success and decline
 - **Cashback:** a configurable rule (for example 5%, capped at SAR 25) credited to the wallet when the job is completed
 - **Refunds:** full or partial, to the card or the wallet, with the matching share of cashback taken back automatically
+- **Mobile app:** a React Native (Expo) customer app with the same flows as the web: book, pay with wallet and card, track bookings, see the wallet
 - **Admin console:** complete jobs, issue refunds, change the cashback rule, and see the live ledger trial balance
 - **Operable:** OpenAPI docs, health check, Prometheus metrics and a Grafana dashboard, Docker Compose, Terraform for AWS
 
@@ -29,6 +31,7 @@ balance, a rounding error on every refund. The interesting part of this repo is 
 flowchart LR
   subgraph Client
     W[Next.js web app]
+    MA[Expo mobile app]
   end
   subgraph API[NestJS API]
     A[Auth + roles]
@@ -44,6 +47,7 @@ flowchart LR
   DB[(PostgreSQL)]
   M[Prometheus + Grafana]
   W -->|REST + JWT + Idempotency-Key| API
+  MA -->|REST + JWT + Idempotency-Key| API
   B -->|create payment| G
   G -->|signed webhook| P
   API --> DB
@@ -51,7 +55,7 @@ flowchart LR
 ```
 
 **Stack:** TypeScript (strict) · NestJS 11 · Prisma · PostgreSQL 16 · Next.js 15 (App Router) · Tailwind CSS 4 ·
-Jest + Supertest · Docker Compose · GitHub Actions · Terraform (AWS ECS Fargate, RDS, ALB, Secrets Manager) · Prometheus · Grafana
+React Native (Expo SDK 58, Expo Router, expo-secure-store) · Jest + Supertest + jest-expo · Docker Compose · GitHub Actions · Terraform (AWS ECS Fargate, RDS, ALB, Secrets Manager) · Prometheus · Grafana
 
 ## How money moves
 
@@ -115,6 +119,42 @@ npm run dev:api                # http://localhost:4000
 npm run dev:web                # http://localhost:3000
 ```
 
+## Mobile app
+
+`apps/mobile` is the customer app in React Native with Expo and Expo Router. It talks to the same API as the web app, unchanged.
+
+| Screen | What it does |
+|---|---|
+| Sign in / Create account | JWT stored in the iOS Keychain / Android Keystore through `expo-secure-store`; an expired token returns you to sign-in |
+| Services | The catalog, with pull-to-refresh |
+| Book | Pick a day and a time slot, enter the address |
+| Checkout | "Use my wallet balance first" toggle with the live wallet/card split. Each tap on Pay sends a new `Idempotency-Key`. The card part opens the sandbox payment page in an in-app browser (`expo-web-browser`); the app then polls the booking until the signed webhook has confirmed or declined the payment |
+| My bookings | Status, cashback and refunds; pay or cancel unpaid bookings |
+| Wallet | Balance and ledger activity |
+
+Every screen has loading, error (with retry) and empty states. Money is formatted from integer halalas, never floats.
+
+**Run it** (start the API first, with Docker or `npm run dev:api`, and the web app, which hosts the sandbox payment page):
+
+```bash
+npm install
+cp apps/mobile/.env.example apps/mobile/.env   # set EXPO_PUBLIC_API_URL
+npm run dev:mobile                               # then press i (iOS simulator), a (Android emulator) or scan the QR code with Expo Go
+```
+
+Where the device finds your computer:
+
+| Device | `EXPO_PUBLIC_API_URL` | Sandbox payment page |
+|---|---|---|
+| iOS simulator | `http://localhost:4000` | works as is |
+| Android emulator or USB device | `http://localhost:4000` after `adb reverse tcp:4000 tcp:4000` | also run `adb reverse tcp:3000 tcp:3000` |
+| Phone on the same Wi-Fi | `http://<your LAN IP>:4000` | start the API with `WEB_ORIGIN=http://<your LAN IP>:3000` so the payment link points at your computer |
+
+```bash
+npm run test:mobile                  # API client, money formatting, booking slots, payment polling
+npm run typecheck -w apps/mobile
+```
+
 ## Tests
 
 ```bash
@@ -132,7 +172,7 @@ The end-to-end suite runs the real app against a real database and checks the th
 - **two simultaneous checkouts can't spend the same balance**
 - after every scenario, the ledger trial balance is zero
 
-CI runs all of it on every push, alongside the web build, the Docker image builds and `terraform validate`.
+CI runs all of it on every push, alongside the web build, the mobile app's typecheck and unit tests, the Docker image builds and `terraform validate`.
 
 ## Project structure
 
@@ -150,6 +190,9 @@ apps/
       metrics/         Prometheus metrics
     test/              end-to-end tests
   web/                 Next.js app (customer + admin)
+  mobile/              Expo app (customer)
+    src/app/           screens (Expo Router: auth group, tabs, book, checkout)
+    src/lib/           typed API client, secure session, money, slots, payment polling (unit-tested)
 infra/terraform/       AWS: VPC, ALB, ECS Fargate, RDS, ECR, Secrets Manager
 ops/                   Prometheus config, Grafana dashboard
 docs/                  design decisions
