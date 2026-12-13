@@ -1,0 +1,13 @@
+{
+  "name": "loyalty-wallet-platform",
+  "private": true,
+  "workspaces": ["apps/api", "apps/web"],
+  "scripts": {
+    "dev:api": "npm run start:dev -w apps/api",
+    "dev:web": "npm run dev -w apps/web",
+    "test": "npm test -w apps/api",
+    "test:e2e": "npm run test:e2e -w apps/api",
+    "typecheck": "npm run typecheck --workspaces"
+  },
+  "engines": { "node": ">=20" }
+}

@@ -1,0 +1,202 @@
+// Money is always stored as integer halalas (1 SAR = 100 halalas). Never floats.
+
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x", "debian-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  CUSTOMER
+  ADMIN
+}
+
+model User {
+  id           String    @id @default(uuid())
+  email        String    @unique
+  name         String
+  passwordHash String
+  role         Role      @default(CUSTOMER)
+  createdAt    DateTime  @default(now())
+  wallet       Account?
+  bookings     Booking[]
+}
+
+enum AccountType {
+  CUSTOMER_WALLET // what we owe the customer; may never go below zero
+  GATEWAY_CLEARING // money moving in and out through the card gateway
+  REVENUE // service revenue
+  CASHBACK_EXPENSE // marketing budget that funds cashback
+}
+
+model Account {
+  id        String       @id @default(uuid())
+  type      AccountType
+  name      String
+  userId    String?      @unique
+  user      User?        @relation(fields: [userId], references: [id])
+  createdAt DateTime     @default(now())
+  lines     LedgerLine[]
+
+  @@index([type])
+}
+
+enum EntryType {
+  CARD_PAYMENT
+  WALLET_PAYMENT
+  WALLET_PAYMENT_REVERSAL
+  CASHBACK_EARNED
+  CASHBACK_CLAWBACK
+  REFUND_TO_WALLET
+  REFUND_TO_CARD
+}
+
+// One business event. Its lines always sum to zero: value moves between accounts, it is never created or lost.
+model JournalEntry {
+  id          String       @id @default(uuid())
+  type        EntryType
+  description String
+  bookingId   String?
+  booking     Booking?     @relation(fields: [bookingId], references: [id])
+  createdAt   DateTime     @default(now())
+  lines       LedgerLine[]
+
+  @@index([bookingId])
+}
+
+// Positive amount = value moves INTO the account, negative = value moves OUT.
+model LedgerLine {
+  id        String       @id @default(uuid())
+  entryId   String
+  entry     JournalEntry @relation(fields: [entryId], references: [id])
+  accountId String
+  account   Account      @relation(fields: [accountId], references: [id])
+  amount    Int
+
+  @@index([accountId])
+}
+
+model Service {
+  id              String    @id @default(uuid())
+  name            String
+  description     String
+  durationMinutes Int
+  priceHalalas    Int
+  active          Boolean   @default(true)
+  bookings        Booking[]
+}
+
+enum BookingStatus {
+  PENDING_PAYMENT
+  CONFIRMED
+  COMPLETED
+  CANCELLED
+  PARTIALLY_REFUNDED
+  REFUNDED
+}
+
+model Booking {
+  id                    String         @id @default(uuid())
+  userId                String
+  user                  User           @relation(fields: [userId], references: [id])
+  serviceId             String
+  service               Service        @relation(fields: [serviceId], references: [id])
+  scheduledAt           DateTime
+  address               String
+  status                BookingStatus  @default(PENDING_PAYMENT)
+  totalHalalas          Int
+  walletAppliedHalalas  Int            @default(0)
+  cardHalalas           Int            @default(0)
+  refundedHalalas       Int            @default(0)
+  cashbackHalalas       Int            @default(0)
+  cashbackClawedHalalas Int            @default(0)
+  completedAt           DateTime?
+  createdAt             DateTime       @default(now())
+  updatedAt             DateTime       @updatedAt
+  payments              Payment[]
+  refunds               Refund[]
+  entries               JournalEntry[]
+
+  @@index([userId])
+  @@index([status])
+}
+
+enum PaymentStatus {
+  INITIATED
+  PAID
+  FAILED
+  CANCELLED
+}
+
+model Payment {
+  id                String        @id @default(uuid())
+  bookingId         String
+  booking           Booking       @relation(fields: [bookingId], references: [id])
+  provider          String
+  providerPaymentId String        @unique
+  amountHalalas     Int
+  refundedHalalas   Int           @default(0)
+  status            PaymentStatus @default(INITIATED)
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  @@index([bookingId])
+}
+
+// Stores every webhook event id we have processed, so a re-delivered event is ignored.
+model WebhookEvent {
+  id          String   @id @default(uuid())
+  provider    String
+  eventId     String
+  type        String
+  payload     Json
+  processedAt DateTime @default(now())
+
+  @@unique([provider, eventId])
+}
+
+model CashbackRule {
+  id                   String   @id @default(uuid())
+  name                 String
+  percentBps           Int // basis points: 500 = 5%
+  maxPerBookingHalalas Int
+  active               Boolean  @default(true)
+  createdAt            DateTime @default(now())
+}
+
+enum RefundDestination {
+  WALLET
+  ORIGINAL_METHOD
+}
+
+model Refund {
+  id                 String            @id @default(uuid())
+  bookingId          String
+  booking            Booking           @relation(fields: [bookingId], references: [id])
+  amountHalalas      Int
+  toCardHalalas      Int
+  toWalletHalalas    Int
+  cashbackClawback   Int               @default(0)
+  destination        RefundDestination
+  reason             String
+  createdById        String
+  createdAt          DateTime          @default(now())
+
+  @@index([bookingId])
+}
+
+// Lets clients safely retry POST requests: the same key returns the first response instead of charging twice.
+model IdempotencyKey {
+  userId         String
+  key            String
+  requestHash    String
+  responseStatus Int?
+  responseBody   Json?
+  createdAt      DateTime @default(now())
+
+  @@id([userId, key])
+}
