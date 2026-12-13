@@ -4,6 +4,7 @@ WORKDIR /repo
 COPY package.json package-lock.json ./
 COPY apps/api/package.json apps/api/
 COPY apps/web/package.json apps/web/
+COPY apps/mobile/package.json apps/mobile/
 RUN npm ci --workspace apps/api --include-workspace-root=false
 COPY apps/api apps/api
 RUN cd apps/api && npx prisma generate && npm run build

@@ -4,6 +4,7 @@ WORKDIR /repo
 COPY package.json package-lock.json ./
 COPY apps/api/package.json apps/api/
 COPY apps/web/package.json apps/web/
+COPY apps/mobile/package.json apps/mobile/
 RUN npm ci --workspace apps/web --include-workspace-root=false
 COPY apps/web apps/web
 # NEXT_PUBLIC_* values are baked into the browser bundle at build time.
